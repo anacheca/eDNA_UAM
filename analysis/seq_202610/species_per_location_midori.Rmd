@@ -1,0 +1,38 @@
+```{r}
+here()
+
+library(dplyr)
+
+collapsed_dataC <- read_csv(here("collapsed_data.csv"))
+
+collapsed_dataV <- read_csv(here("collapsed_dataV.csv"))
+
+collapsed_dataV <- collapsed_dataV %>%
+  bind_rows(
+    collapsed_data %>%
+      filter(Sample_type == "Aspirin")
+  )
+
+collapsed_dataV <- collapsed_dataV %>%
+  mutate(
+    Species = paste(family, species)
+  )
+
+species_by_location <- collapsed_dataV %>%
+  group_by(Location) %>%
+  summarise(
+    Species = list(unique(Species)),
+    .groups = "drop"
+  )
+
+species_by_location <- collapsed_dataV %>%
+  select(Location, family, species) %>%
+  distinct() %>%
+  arrange(Location, family, species)
+
+write_csv(
+  species_by_location,
+  here("species_by_location.csv")
+)
+```
+

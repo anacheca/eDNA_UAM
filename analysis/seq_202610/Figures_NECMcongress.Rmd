@@ -1,0 +1,530 @@
+Figures for the NEMC conference using seq202610
+
+```{r}
+library(tidyverse)
+library(dplyr)
+library(ggplot2)
+library(here)
+
+write.csv(collapsed_data, "collapsed_data.csv", row.names = FALSE)
+
+collapsed_data <- read.csv(here("collapsed_data.csv"))
+collapsed_dataV <- read.csv(here("collapsed_dataV.csv"))
+
+taxonomy_cols <-  c("phylum", "class", "order", "family", "genus", "species")
+collapsed_data |> 
+  
+  separate(consensus, into = taxonomy_cols, sep = "%") |> 
+  mutate(across(taxonomy_cols, .fns= ~str_remove(.x, "_\\d*$"))) -> collapsed_data
+
+
+combined_data <- bind_rows(collapsed_data, collapsed_dataV)
+
+combined_data <- combined_data %>%
+  mutate(class = case_when(
+    class == "class_Isochrysidales" ~ "Isochrysidales",
+    is.na(class) | class == "NA" ~ "Unknown",
+    TRUE ~ class
+  ))
+
+write.csv(
+    combined_data, here("combined_data.csv"),
+  row.names = FALSE
+)
+```
+
+
+First plot by class
+```{r}
+collapse_data_classified <- combined_data %>%
+  mutate(
+    ecological_group = case_when(
+
+      # ANIMALS
+
+      species %in% c(
+        "Siphlonurus_aestivalis",
+        "Brachyptera_risi"
+      ) ~ "Aquatic invertebrates",
+
+      class == "Mammalia" ~ "Mammals",
+
+      class == "Aves" ~ "Birds",
+
+      class == "Actinopteri" ~ "Fish",
+
+      class == "Amphibia" ~ "Amphibians",
+
+      class %in% c(
+        "Branchiopoda",
+        "Malacostraca"
+      ) ~ "Aquatic invertebrates",
+
+
+      TRUE ~ "Other eukaryotes"
+    )
+  )
+
+
+
+library(scales)
+
+
+# Summarise reads by ecological group
+
+plot_data <- collapse_data_classified %>%
+  group_by(ecological_group) %>%
+  summarise(
+    total_reads = sum(
+      as.numeric(as.character(nReads)),
+      na.rm = TRUE
+    ),
+    .groups = "drop"
+  ) %>%
+  filter(total_reads > 0) %>%
+  mutate(
+    percentage = total_reads / sum(total_reads)
+  )
+
+# Create donut chart
+
+ggplot(plot_data,
+       aes(x = 2, y = total_reads,
+           fill = ecological_group)) +
+
+  geom_col(
+    width = 1,
+    color = "white",
+    linewidth = 0.5
+  ) +
+
+  geom_text(
+    aes(label = ifelse(
+      percentage >= 0.04,
+      percent(percentage, accuracy = 1),
+      ""
+    )),
+    position = position_stack(vjust = 0.5),
+    color = "white",
+    size = 4,
+    fontface = "bold"
+  ) +
+
+  coord_polar(theta = "y") +
+
+  xlim(0.5, 2.5) +
+
+  annotate(
+    "text",
+    x = 1,
+    y = sum(plot_data$total_reads) / 2,
+    label = paste0(
+      "Ecological\ncomposition\n",
+      sum(plot_data$total_reads),
+      "\nreads"
+    ),
+    size = 4,
+    fontface = "bold"
+  ) +
+
+  labs(
+    title = "Ecological composition of detected organisms",
+    subtitle = "Relative contribution of sequencing reads",
+    fill = "Ecological group"
+  ) +
+
+  theme_void() +
+
+  theme(
+    plot.title = element_text(
+      size = 16,
+      face = "bold",
+      hjust = 0.5
+    ),
+    plot.subtitle = element_text(
+      size = 11,
+      hjust = 0.5
+    ),
+    legend.position = "right",
+    legend.title = element_text(face = "bold"),
+    legend.text = element_text(size = 10)
+  )
+
+
+ggsave(
+  filename = "Bubble_plot_species.pdf",
+  plot = last_plot(),
+  width = 14,
+  height = 10,
+  units = "in"
+)
+```
+
+```{r}
+ggsave(here("ecological_composition.png"),
+  width = 10,
+  height = 8,
+  dpi = 300
+)
+
+
+
+richness_data <- collapse_data_classified %>%
+  filter(!is.na(species)) %>%
+  group_by(ecological_group) %>%
+  summarise(
+    number_species = n_distinct(species),
+    .groups = "drop"
+  )
+```
+
+
+```{r}
+collapse_data_classified <- collapse_data_classified %>%
+  mutate(
+    Sample_type = recode(
+      Sample_type,
+      "Aspirin" = "Air",
+      "Agua" = "Water",
+      "agua" = "Water"
+    )
+  )
+
+
+richness_data <- collapse_data_classified %>%
+  filter(!is.na(species)) %>%
+  group_by(ecological_group) %>%
+  summarise(
+    number_species = n_distinct(species),
+    .groups = "drop"
+  ) %>%
+  arrange(number_species)
+
+ggplot(
+  richness_data,
+  aes(
+    x = reorder(ecological_group, number_species),
+    y = number_species,
+    fill = ecological_group
+  )
+) +
+  geom_col(width = 0.7) +
+  geom_text(
+    aes(label = number_species),
+    hjust = -0.2,
+    size = 4
+  ) +
+  coord_flip() +
+  labs(
+    title = "Species richness by ecological group",
+    subtitle = "Number of distinct species detected",
+    x = NULL,
+    y = "Number of species"
+  ) +
+  scale_y_continuous(
+    expand = expansion(mult = c(0, 0.15))
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    legend.position = "none",
+    plot.title = element_text(face = "bold")
+  )
+
+ggsave(here("Species_richness.png"),
+  width = 10,
+  height = 8,
+  dpi = 300
+)
+```
+
+```{r}
+location_richness <- collapse_data_classified %>%
+  filter(!is.na(species), !is.na(Location)) %>%
+  group_by(Location, Sample_type) %>%
+  summarise(
+    number_species = n_distinct(species),
+    .groups = "drop"
+  )
+
+ggplot(
+  location_richness,
+  aes(
+    x = Sample_type,
+    y = Location,
+    fill = number_species
+  )
+) +
+  geom_tile(color = "white", linewidth = 1) +
+  geom_text(
+    aes(label = number_species),
+    size = 4,
+    fontface = "bold"
+  ) +
+  scale_fill_gradient(
+    low = "lightyellow",
+    high = "darkgreen"
+  ) +
+  labs(
+    title = "Species richness across sampling locations",
+    subtitle = "Comparison between Air and Water",
+    x = "Sample type",
+    y = "Sampling location",
+    fill = "Number of species"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    plot.title = element_text(face = "bold"),
+    axis.text.x = element_text(face = "bold"),
+    panel.grid = element_blank()
+  )
+
+ggsave(here("Species_richness_location.png"),
+  width = 10,
+  height = 8,
+  dpi = 300
+)
+```
+
+
+```{r}
+species_reads <- collapse_data_classified %>%
+  ungroup() %>%
+  mutate(
+    species = str_trim(as.character(species)),
+    species = na_if(species, ""),
+    species = na_if(toupper(species), "NA")
+  ) %>%
+  filter(
+    !is.na(species),
+    ecological_group %in% selected_groups,
+    !is.na(Location)
+  ) %>%
+  group_by(ecological_group, species, Location) %>%
+  summarise(
+    total_reads = sum(
+      as.numeric(as.character(nReads)),
+      na.rm = TRUE
+    ),
+    .groups = "drop"
+  ) %>%
+  filter(total_reads > 0) %>%
+  mutate(species = str_replace(species, "_", " "))
+
+
+species_reads <- species_reads %>%
+  mutate(
+    species = str_to_lower(species),
+    species = str_to_sentence(species)
+  )
+                                            
+
+# Create the bubble plot
+ggplot(
+  species_reads,
+  aes(
+    x = Location,
+    y = species,
+    size = total_reads,
+    color = ecological_group
+  )
+) +
+  geom_point(alpha = 0.75) +
+  scale_size_continuous(
+    range = c(2, 12),
+    name = "Total reads"
+  ) +
+  labs(
+    title = "Distribution of species",
+    subtitle = "Species detected across sampling locations",
+    x = "Sampling location",
+    y = "Species",
+    color = "Major groups"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    plot.title = element_text(
+      face = "bold",
+      size = 15
+    ),
+    axis.text.x = element_text(
+      angle = 45,
+      hjust = 1
+    ),
+    axis.text.y = element_text(
+      face = "italic"
+    ),
+    panel.grid.minor = element_blank(),
+    legend.position = "right"
+  )
+
+
+ggsave(here("Distribution_verte.png"),
+  width = 10,
+  height = 8,
+  dpi = 300
+)
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+```{r}
+# Select the ecological groups of interest
+selected_groups <- c(
+  "Fish",
+  "Mammals",
+  "Birds",
+  "Amphibians",
+  "Aquatic invertebrates"
+)
+
+# Prepare the data
+species_reads <- collapse_data_classified %>%
+  filter(
+    ecological_group %in% selected_groups,
+    !is.na(species),
+    species != "NA",
+    species != "",
+    !grepl(
+      "homo sapiens|pan troglodytes|human|chimpanzee",
+      species,
+      ignore.case = TRUE
+    ),
+    !is.na(Location)
+  ) %>%
+  group_by(ecological_group, species, Location) %>%
+  summarise(
+    total_reads = sum(
+      as.numeric(as.character(nReads)),
+      na.rm = TRUE
+    ),
+    .groups = "drop"
+  ) %>%
+  filter(total_reads > 0) %>%
+  mutate(
+    ecological_group = factor(
+      ecological_group,
+      levels = selected_groups
+    )
+  )
+
+# Create the bubble plot
+bubble_plot <- ggplot(
+  species_reads,
+  aes(
+    x = Location,
+    y = species,
+    size = total_reads,
+    color = ecological_group
+  )
+) +
+  geom_point(alpha = 0.7) +
+
+  # Smaller bubbles
+  scale_size_continuous(
+    range = c(1.5, 6),
+    name = "Total reads"
+  ) +
+
+  # Separate ecological groups into panels
+  facet_wrap(
+    ~ ecological_group,
+    scales = "free_y",
+    ncol = 1
+  ) +
+
+  labs(
+    title = "Distribution of species",
+    subtitle = "Species detected across sampling locations",
+    x = "Sampling location",
+    y = "Species",
+    color = "Ecological group"
+  ) +
+
+  theme_minimal(base_size = 11) +
+
+  theme(
+    plot.title = element_text(
+      face = "bold",
+      size = 14
+    ),
+    plot.subtitle = element_text(
+      size = 10
+    ),
+
+    # Species names
+    axis.text.y = element_text(
+      face = "italic",
+      size = 7
+    ),
+
+    # Location names
+    axis.text.x = element_text(
+      angle = 45,
+      hjust = 1,
+      size = 7
+    ),
+
+    # Smaller legends
+    legend.title = element_text(size = 8),
+    legend.text = element_text(size = 7),
+    legend.key.size = unit(0.3, "cm"),
+    legend.position = "right",
+
+    # Panel titles
+    strip.text = element_text(
+      face = "bold",
+      size = 10
+    ),
+
+    panel.grid.minor = element_blank(),
+    panel.spacing.y = unit(0.8, "lines")
+  )
+
+# Display plot
+print(bubble_plot)
+
+# Save high-resolution plot
+ggsave(
+  here("Distribution_verte.pdf"),
+  plot = bubble_plot,
+  width = 12,
+  height = 22,
+  units = "in"
+)
+
+ggsave(
+  here("Distribution_verte.png"),
+  plot = bubble_plot,
+  width = 12,
+  height = 22,
+  units = "in",
+  dpi = 300
+)
+```
+
+
+
+
+
+
+
